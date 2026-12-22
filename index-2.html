@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TikTak Randevu</title>
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#17322c;--acc:#0f6b57;--on:#fff;--hi:#ffd84d;--line:#c5d5cf}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10201c;--card:#182d27;--ink:#e6f1ed;--acc:#63cdb0;--on:#10201c;--hi:#8a7218;--line:#355249}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS",system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 16px}
+h1{font-size:2.2rem;margin:0}h2{font-size:1.15rem;margin:28px 0 8px}
+input,button{font:inherit;border-radius:8px;padding:11px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input{width:100%;margin:8px 0}
+button{cursor:pointer}
+.main{background:var(--acc);color:var(--on);border:0;width:100%}
+.slot{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--card);padding:10px 12px;margin:6px 0;border-left:6px solid var(--hi);border-radius:6px}
+#msg{min-height:1.5em;font-weight:bold}
+</style>
+</head>
+<body>
+<main>
+<h1>TikTak Randevu</h1>
+<p><strong>Saatin geldi, randevun hazır.</strong></p>
+<p>Ne istediğini yaz, uygun saatleri bulalım.</p>
+<input id="q" aria-label="İsteğin" placeholder="Perşembe 15:00 matematik etüdü">
+<button class="main" id="find">Saat bul</button>
+<p id="msg" role="status"></p>
+<div id="out"></div>
+<h2>Randevularım</h2>
+<div id="mine"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const days = ["Pazartesi","Salı","Çarşamba","Perşembe","Cuma"];
+const hours = [13,14,15,16,17];
+const kinds = {
+  "Etüt": ["etüt","etüd","ders","çalış","soru çöz"],
+  "Laboratuvar": ["lab","deney"],
+  "Öğretmen görüşmesi": ["görüş","öğretmen","hoca","danış"]
+};
+const lessons = ["Matematik","Fizik","Kimya","Biyoloji","Türkçe","İngilizce","Tarih"];
+const low = s => s.toLocaleLowerCase("tr");
+let list = [];
+try { list = JSON.parse(localStorage.getItem("etutbul")) || []; } catch (e) {}
+
+// Basit doğal dil işleme: cümleden tür, ders, gün ve saati çıkarır
+function parse(text) {
+  const t = low(text);
+  const kind = Object.keys(kinds).find(k => kinds[k].some(w => t.includes(w)));
+  const lesson = lessons.find(l => t.includes(low(l))) || "";
+  // "pazartesi", "pazar" ile; "cumartesi", "cuma" ile karışmasın
+  let weekend = /cumartesi|pazar(?!tesi)/.test(t);
+  let day = days.find(d => t.replace("cumartesi","").includes(low(d)));
+  // "bugün" ve "yarın" kelimelerini güne çevir
+  if (!day && /bugün|yarın/.test(t)) {
+    const date = new Date();
+    if (t.includes("yarın")) date.setDate(date.getDate() + 1);
+    const n = date.getDay();
+    if (n === 0 || n === 6) weekend = true;
+    else day = days[n - 1];
+  }
+  const m = t.match(/(\d{1,2})[:.]\d{2}/) || t.match(/saat\s*(\d{1,2})/)
+    || t.match(/(\d{1,2})\s*['’]?\s*(?:te|ta|de|da)(?![a-zçğıöşü])/);
+  let hour = m ? Number(m[1]) : null;
+  if (hour !== null && hour < 8) hour += 12;
+  return { kind, lesson, day, hour, weekend };
+}
+
+// Puanlama: istenen güne ve saate en yakın boş yerler önce gelir
+function suggest(r) {
+  const free = [];
+  days.forEach((day, i) => hours.forEach(hour => {
+    if (list.some(a => a.day === day && a.hour === hour)) return;
+    let score = i * 0.1;
+    if (r.day && day !== r.day) score += 100;
+    if (r.hour !== null) score += Math.abs(hour - r.hour);
+    free.push({ day, hour, score });
+  }));
+  return free.sort((a, b) => a.score - b.score || a.hour - b.hour).slice(0, 3);
+}
+
+function row(label, button, action) {
+  const d = document.createElement("div");
+  d.className = "slot";
+  const s = document.createElement("span");
+  s.textContent = label;
+  const b = document.createElement("button");
+  b.textContent = button;
+  b.onclick = action;
+  d.append(s, b);
+  return d;
+}
+
+function save() {
+  try { localStorage.setItem("etutbul", JSON.stringify(list)); } catch (e) {}
+  $("mine").replaceChildren(...list.map((a, i) =>
+    row(`${a.title}, ${a.day} ${a.hour}:00`, "İptal et", () => {
+      list.splice(i, 1); save();
+      $("out").replaceChildren();
+      $("msg").textContent = "Randevu iptal edildi.";
+    })));
+  if (!list.length) $("mine").textContent = "Henüz randevun yok.";
+}
+
+function find() {
+  const r = parse($("q").value);
+  $("out").replaceChildren();
+  if (!r.kind) { $("msg").textContent = "Etüt, laboratuvar ya da öğretmen görüşmesi yazar mısın?"; return; }
+  if (r.weekend) { $("msg").textContent = "Hafta sonu randevu yok. Hafta içi bir gün yaz."; return; }
+  const title = (r.lesson + " " + r.kind).trim();
+  const found = suggest(r);
+  $("msg").textContent = found.length ? title + " için öneriler:" : "Boş saat kalmadı.";
+  $("out").append(...found.map(s =>
+    row(`${s.day} ${s.hour}:00`, "Randevu al", () => {
+      list.push({ title, day: s.day, hour: s.hour }); save();
+      $("out").replaceChildren();
+      $("msg").textContent = "Randevun alındı.";
+    })));
+}
+$("find").onclick = find;
+$("q").onkeydown = e => { if (e.key === "Enter") find(); };
+save();
+</script>
+</body>
+</html>
